@@ -255,7 +255,7 @@ React → Tauri HTTP bridge → authenticated loopback API
 
 Baileys types stay under `sidecar/src/messaging/baileys/`. Repositories own historical reads; SQLite is authoritative. AI consumes normalized messages and sends through the same message service as REST/UI. JavaScript receives no shell-execution permission.
 
-References: [Tauri sidecars](https://v2.tauri.app/develop/sidecar/), [Baileys](https://github.com/WhiskeySockets/Baileys), [OpenRouter API](https://openrouter.ai/docs/api_reference/overview). Baileys is pinned to `7.0.0-rc14`; verify protocol compatibility when upgrading.
+References: [Tauri sidecars](https://v2.tauri.app/develop/sidecar/), [Baileys](https://github.com/WhiskeySockets/Baileys), [OpenRouter API](https://openrouter.ai/docs/api_reference/overview). Baileys is pinned to `7.0.1`; verify protocol compatibility when upgrading. Connections resolve WhatsApp's current Web version with a five-second timeout and cache successful lookups for one hour. Failed lookups use the last successful version or the release default; a 405 rejection clears the cache before retrying.
 
 ## License
 

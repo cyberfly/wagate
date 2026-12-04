@@ -20,6 +20,7 @@ import type {
 import type { ChatChange, ConnectionState, OutgoingMedia } from "../types";
 import { Vault } from "../../security/vault";
 import { createAuth } from "./auth";
+import { createVersionResolver } from "./version";
 import { addResults, groupInfo, groupMembers } from "./groups";
 import {
   embeddedThumbnail,
@@ -43,6 +44,7 @@ export class BaileysProvider implements MessagingProvider {
   private qrExpiry?: ReturnType<typeof setTimeout>;
   private stopped = true;
   private logger = pino({ level: "silent" });
+  private resolveVersion = createVersionResolver();
   constructor(
     private getVault: () => Promise<Vault>,
     private events: ProviderEvents,
@@ -161,7 +163,10 @@ export class BaileysProvider implements MessagingProvider {
       const vault = await this.getVault();
       if (this.stopped || generation !== this.generation) return;
       const { state, saveCreds } = createAuth(vault);
+      const version = await this.resolveVersion();
+      if (this.stopped || generation !== this.generation) return;
       const socket = makeWASocket({
+        version,
         auth: state,
         logger: this.logger,
         markOnlineOnConnect: false,
@@ -224,6 +229,8 @@ export class BaileysProvider implements MessagingProvider {
                 output?: { statusCode: number };
               }
             )?.output?.statusCode;
+            // A server-side version cutoff can happen within the cache window.
+            if (code === 405) this.resolveVersion = createVersionResolver();
             if (
               code === DisconnectReason.loggedOut ||
               code === DisconnectReason.badSession ||
@@ -249,13 +256,17 @@ export class BaileysProvider implements MessagingProvider {
               this.stopped = true;
               this.update({
                 status: "disconnected",
-                error: "Unable to reconnect. Check your network and try again.",
+                error: code === 405
+                  ? "WhatsApp rejected the client version (405). Update Wagate and try again. Your saved session has not been reset."
+                  : "Unable to reconnect. Check your network and try again.",
               });
               return;
             }
             this.update({
               status: "reconnecting",
-              error: "Connection interrupted. Retrying…",
+              error: code === 405
+                ? "WhatsApp rejected the client version (405). Retrying…"
+                : "Connection interrupted. Retrying…",
             });
             this.reconnect = setTimeout(
               () => {
