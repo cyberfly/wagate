@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from "react";
+import { Activity, useState, useCallback, useEffect, useRef } from "react";
 /** The most messages of one chat kept loaded; the gateway's own cap. */
 const maxLoaded = 2000;
 import { useGateway } from "./hooks/use-gateway";
@@ -359,14 +359,7 @@ export default function App() {
               busy={busy}
               act={act}
             />
-          ) : page === "broadcast" ? (
-            <Broadcast
-              broadcasts={snapshot?.broadcasts || []}
-              connected={connected && !error}
-              busy={busy}
-              act={act}
-            />
-          ) : (
+          ) : page === "inbox" ? (
             <Inbox
               chats={snapshot?.chats || []}
               messages={
@@ -392,7 +385,16 @@ export default function App() {
               act={act}
               connect={() => setPage("connection")}
             />
-          )}
+          ) : null}
+          {/* Keep the draft and imported CSV when navigating to another tab. */}
+          <Activity mode={page === "broadcast" ? "visible" : "hidden"}>
+            <Broadcast
+              broadcasts={snapshot?.broadcasts || []}
+              connected={connected && !error}
+              busy={busy}
+              act={act}
+            />
+          </Activity>
         </div>
         {page !== "inbox" ? (
           <footer>

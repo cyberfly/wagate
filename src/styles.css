@@ -4638,12 +4638,68 @@ nav button:hover { color: #d7dae0; }
 }
 
 .notification-settings {
-  display: grid;
-  gap: 10px;
+  padding: 0 24px;
   margin-top: 24px;
 }
-.notification-settings h3 {
+.notification-section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, .8fr);
+  gap: 32px;
+  padding: 24px 0;
+  align-items: start;
+}
+.notification-section + .notification-section {
+  border-top: 1px solid #3e4451;
+}
+.notification-description h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+.notification-description p {
   margin: 0;
+  max-width: 66ch;
+  font-size: 12px;
+  line-height: 1.65;
+}
+.notification-controls {
+  display: grid;
+  gap: 12px;
+}
+.notification-controls .checkbox {
+  margin: 0;
+  padding: 12px;
+  gap: 10px;
+  align-items: flex-start;
+  line-height: 1.5;
+  border: 1px solid #3e4451;
+  border-radius: 8px;
+  background: #282c34;
+  cursor: pointer;
+}
+.notification-controls .checkbox:hover {
+  border-color: #4b5263;
+}
+.notification-controls input {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  margin: 1px 0 0;
+}
+.notification-controls .checkbox:has(input:disabled) {
+  opacity: .5;
+  cursor: default;
+}
+.notification-settings > .inline-error {
+  margin: 0;
+  padding-bottom: 20px;
+}
+@media (max-width: 900px) {
+  .notification-settings { padding: 0 18px; }
+  .notification-section {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    padding: 20px 0;
+  }
 }
 /* A muted chat's unread count is shown, but does not call for attention. */
 .unread-badge.muted-chat {
