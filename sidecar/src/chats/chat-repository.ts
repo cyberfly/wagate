@@ -102,7 +102,7 @@ export class ChatRepository {
   }
   /**
    * Local pin choices override synced WhatsApp pins. Most recently pinned
-   * first, then by last activity, with archived chats after the rest.
+   * first until manually reordered, then by last activity, with archived chats after the rest.
    * Chats with no known activity are left out.
    */
   list() {
@@ -111,6 +111,7 @@ export class ChatRepository {
         .query(
           `SELECT ${columns} FROM ${from} WHERE c.last_message_at IS NOT NULL
            ORDER BY c.archived,COALESCE(c.inbox_pinned,c.pinned_at IS NOT NULL) DESC,
+           CASE WHEN COALESCE(c.inbox_pinned,c.pinned_at IS NOT NULL) THEN c.inbox_pin_order END ASC NULLS LAST,
            CASE WHEN c.inbox_pinned IS NULL THEN c.pinned_at ELSE c.inbox_pinned_at END DESC,
            c.last_message_at DESC,c.id`,
         )
@@ -148,7 +149,7 @@ export class ChatRepository {
     this.db
       .query(
         `UPDATE chats SET last_message_at=NULL,unread_count=0,archived=0,pinned_at=NULL,
-         inbox_pinned=NULL,inbox_pinned_at=NULL WHERE id=?`,
+         inbox_pinned=NULL,inbox_pinned_at=NULL,inbox_pin_order=NULL WHERE id=?`,
       )
       .run(id);
   }
@@ -171,8 +172,42 @@ export class ChatRepository {
   }
   /** Local pins have no WhatsApp limit and survive subsequent account sync. */
   setPinned(id: string, pinned: boolean) {
-    this.db.query("UPDATE chats SET inbox_pinned=?,inbox_pinned_at=? WHERE id=?")
-      .run(pinned ? 1 : 0, pinned ? Date.now() : null, id);
-    return this.get(id);
+    return this.db.transaction(() => {
+      const chat = this.get(id);
+      // Repeating a pin request must not undo a manually chosen position.
+      if (pinned && chat?.pinned) {
+        this.db.query("UPDATE chats SET inbox_pinned=?,inbox_pinned_at=COALESCE(inbox_pinned_at,pinned_at) WHERE id=?")
+          .run(1, id);
+        return this.get(id);
+      }
+      const first = this.db.query(
+        `SELECT MIN(inbox_pin_order) AS first FROM chats
+         WHERE archived=? AND COALESCE(inbox_pinned,pinned_at IS NOT NULL)=1`,
+      ).get(chat?.archived ? 1 : 0) as { first: number | null };
+      this.db.query("UPDATE chats SET inbox_pinned=?,inbox_pinned_at=?,inbox_pin_order=? WHERE id=?")
+        .run(pinned ? 1 : 0, pinned ? Date.now() : null,
+          pinned ? (first.first ?? 0) - 1 : null, id);
+      return this.get(id);
+    })();
+  }
+  /** Moves a local pin beside another pin, preserving all other relative order. */
+  movePinned(id: string, relativeTo: string, position: "before" | "after") {
+    return this.db.transaction(() => {
+      const chat = this.get(id), target = this.get(relativeTo);
+      if (!chat?.pinned || !target?.pinned)
+        throw new Error("Invalid pin move: Both chats must be pinned");
+      if (chat.archived !== target.archived)
+        throw new Error("Invalid pin move: Pinned chats must be in the same archive section");
+      if (id === relativeTo) throw new Error("Invalid pin move: Choose another pinned chat");
+      const pins = this.list().filter((c) => c.pinned && c.archived === chat.archived);
+      if (!pins.some((c) => c.id === id) || !pins.some((c) => c.id === relativeTo))
+        throw new Error("Invalid pin move: Both chats must be visible in the inbox");
+      const ordered = pins.filter((c) => c.id !== id);
+      const at = ordered.findIndex((c) => c.id === relativeTo);
+      ordered.splice(at + (position === "after" ? 1 : 0), 0, chat);
+      const update = this.db.query("UPDATE chats SET inbox_pin_order=? WHERE id=?");
+      ordered.forEach((c, index) => update.run(index, c.id));
+      return this.get(id);
+    })();
   }
 }

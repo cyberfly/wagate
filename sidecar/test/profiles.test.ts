@@ -92,6 +92,25 @@ test("each profile keeps its own chats, messages and connection", async () => {
     s.profiles.main().settings.get("whatsapp.autoConnect"),
   ).toBeUndefined();
 });
+test("moving pins only changes the selected profile", async () => {
+  const s = open();
+  const shop = await addProfile(s);
+  const other = s.profiles.get(shop.id)!;
+  const group = "120363000000000001@g.us";
+  for (const runtime of [s.profiles.main(), other]) {
+    runtime.sender.receive(incoming(), false);
+    runtime.sender.receive({ ...incoming("group"), chatId: group }, false);
+    runtime.chats.setPinned(chatId, true);
+    runtime.chats.setPinned(group, true);
+  }
+  const response = await s.call(
+    "/internal/chats/" + encodeURIComponent(chatId) + "/pin-position?profile=" + shop.id,
+    "PUT", { relativeTo: group, position: "before" },
+  );
+  expect(response.status).toBe(200);
+  expect(other.chats.list().map((c) => c.id)).toEqual([chatId, group]);
+  expect(s.chats.list().map((c) => c.id)).toEqual([group, chatId]);
+});
 test("REST calls choose a profile by header or query; the main profile is the default", async () => {
   const s = open();
   const shop = await addProfile(s);

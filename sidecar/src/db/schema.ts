@@ -211,6 +211,11 @@ CREATE INDEX lid_phones_phone ON lid_phones(phone);
 ALTER TABLE messages ADD COLUMN link_thumbnail BLOB;
 PRAGMA user_version = 15;
 `;
+// A local position takes precedence over pin timestamps once chats are moved.
+export const pinOrderSchema = `
+ALTER TABLE chats ADD COLUMN inbox_pin_order INTEGER;
+PRAGMA user_version = 16;
+`;
 /** Applied in order; entry N moves the database from version N to N+1. */
 export const migrations = [
   schema,
@@ -228,4 +233,5 @@ export const migrations = [
   muteSchema,
   avatarSchema,
   chatActionsSchema,
+  pinOrderSchema,
 ];

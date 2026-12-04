@@ -1,5 +1,27 @@
 import { test, expect } from "bun:test";
 import { setup, incoming, chatId } from "./helpers";
+test("pin positioning is local, validates input, and requires desktop access", async () => {
+  const s = setup();
+  const group = "120363000000000001@g.us";
+  s.sender.receive(incoming(), false);
+  s.sender.receive({ ...incoming("group"), chatId: group }, false);
+  s.chats.setPinned(chatId, true);
+  s.chats.setPinned(group, true);
+  const path = "/internal/chats/" + encodeURIComponent(chatId) + "/pin-position";
+  const move = { relativeTo: group, position: "before" };
+  s.provider.state = { status: "disconnected" };
+  expect((await s.call(path, "PUT", move)).status).toBe(200);
+  const snapshot = await (await s.call("/internal/snapshot")).json();
+  expect(snapshot.chats.map((c: { id: string }) => c.id)).toEqual([chatId, group]);
+  expect((await s.call(path, "PUT", { ...move, position: "up" })).status).toBe(400);
+  expect((await s.call(path, "PUT", { position: "before" })).status).toBe(400);
+  expect((await s.call(path, "PUT", { ...move, relativeTo: "60199999999@s.whatsapp.net" })).status).toBe(404);
+  const key = s.keys.create("read", ["chats.read"]);
+  expect((await s.call(path, "PUT", move, key.key)).status).toBe(403);
+  s.chats.setPinned(group, false);
+  expect((await s.call(path, "PUT", move)).status).toBe(400);
+  s.close();
+});
 test("inbox pins require desktop access and validate chat and boolean input", async () => {
   const s = setup();
   s.sender.receive(incoming(), false);

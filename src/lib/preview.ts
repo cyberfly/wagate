@@ -61,13 +61,15 @@ let chats: Chat[] = [
     archived: true,
   },
 ];
-// Mirrors the sidecar's order: pinned first, then by activity, archived last.
-chats.sort(
-  (a, b) =>
+const pinPositions = new WeakMap<Chat, number>();
+// Mirrors the sidecar's saved pin order, then activity, with archives last.
+const compareChats = (a: Chat, b: Chat) =>
     Number(a.archived) - Number(b.archived) ||
     Number(b.pinned) - Number(a.pinned) ||
-    (b.lastMessageAt ?? 0) - (a.lastMessageAt ?? 0),
-);
+    ((a.pinned ? pinPositions.get(a) : undefined) ?? Number.MAX_SAFE_INTEGER) -
+      ((b.pinned ? pinPositions.get(b) : undefined) ?? Number.MAX_SAFE_INTEGER) ||
+    (b.lastMessageAt ?? 0) - (a.lastMessageAt ?? 0);
+chats.sort(compareChats);
 const ali = chats.find((c) => c.name === "Ali Rahman")!;
 let messages: Message[] = [
   {
@@ -679,12 +681,7 @@ export async function previewRequest(
       profiles: previewProfiles.map(profileSummary),
       connection,
       chats: [...chats]
-        .sort(
-          (a, b) =>
-            Number(a.archived) - Number(b.archived) ||
-            Number(b.pinned) - Number(a.pinned) ||
-            (b.lastMessageAt ?? 0) - (a.lastMessageAt ?? 0),
-        )
+        .sort(compareChats)
         .map((c) => ({
           ...c,
           lastMessage: messages.filter((m) => m.chatId === c.id).at(-1)?.text,
@@ -837,12 +834,31 @@ export async function previewRequest(
       : { status: "disconnected" };
     return connection;
   }
+  if (path.endsWith("/pin-position")) {
+    const chat = chats.find((c) => c.id === decodeURIComponent(path.split("/")[3]));
+    const target = chats.find((c) => c.id === data?.relativeTo);
+    if (!chat?.pinned || !target?.pinned) throw new Error("Both chats must be pinned");
+    if (chat.archived !== target.archived) throw new Error("Pinned chats must be in the same archive section");
+    if (chat === target) throw new Error("Choose another pinned chat");
+    if (data?.position !== "before" && data?.position !== "after") throw new Error("Invalid position");
+    const ordered = chats.filter((c) => c.pinned && c.archived === chat.archived && c !== chat).sort(compareChats);
+    const at = ordered.indexOf(target);
+    ordered.splice(at + (data.position === "after" ? 1 : 0), 0, chat);
+    ordered.forEach((c, index) => pinPositions.set(c, index));
+    return { ...chat };
+  }
   if (path.endsWith("/pin")) {
     const chat = chats.find(
       (c) => c.id === decodeURIComponent(path.split("/")[3]),
     );
     if (!chat) throw new Error("Chat not found");
-    chat.pinned = data?.pinned === true;
+    const pinned = data?.pinned === true;
+    if (pinned && !chat.pinned) {
+      const positions = chats.filter((c) => c.pinned && c.archived === chat.archived)
+        .map((c) => pinPositions.get(c) ?? 0);
+      pinPositions.set(chat, Math.min(0, ...positions) - 1);
+    } else if (!pinned) pinPositions.delete(chat);
+    chat.pinned = pinned;
     return { ...chat };
   }
   if (path.endsWith("/mode")) {

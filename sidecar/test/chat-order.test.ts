@@ -2,6 +2,12 @@ import { test, expect } from "bun:test";
 import { setup } from "./helpers";
 import { normalizeChat } from "../src/messaging/baileys/normalizer";
 import { ChatRepository } from "../src/chats/chat-repository";
+import { Database } from "bun:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { migrations } from "../src/db/schema";
+import { openDatabase } from "../src/db/database";
 const id = (n: number) => `6012000000${n}@s.whatsapp.net`;
 const seen = (s: ReturnType<typeof setup>, n: number, at: number) =>
   s.chats.apply({ id: id(n), type: "direct", lastMessageAt: at });
@@ -136,4 +142,84 @@ test("chat previews use the latest stored message", () => {
   s.sender.receive({ ...message, id: "old", providerMessageId: "old", text: "Older preview", timestamp: 1000 }, true);
   expect(s.chats.list()[0].lastMessage).toBe("Latest preview");
   s.close();
+});
+
+test("pinned chats and groups can move in either direction and keep their order", () => {
+  const s = setup();
+  const group = "120363000000000001@g.us";
+  seen(s, 1, 1000);
+  seen(s, 2, 2000);
+  seen(s, 3, 3000);
+  s.chats.apply({ id: group, type: "group", lastMessageAt: 4000, pinnedAt: 100 });
+  s.chats.setPinned(id(1), true);
+  s.chats.setPinned(id(2), true);
+  const pins = () => new ChatRepository(s.db).list().filter((c) => c.pinned).map((c) => c.id);
+  expect(pins()).toEqual([id(2), id(1), group]);
+  s.chats.movePinned(group, id(2), "before");
+  expect(pins()).toEqual([group, id(2), id(1)]);
+  s.chats.movePinned(group, id(2), "after");
+  expect(pins()).toEqual([id(2), group, id(1)]);
+  // Activity and pin timestamps arriving later cannot undo manual order.
+  s.chats.apply({ id: id(1), type: "direct", lastMessageAt: 99999, pinnedAt: 999999 });
+  s.chats.apply({ id: group, type: "group", pinnedAt: 999999 });
+  s.chats.setPinned(id(2), true);
+  expect(pins()).toEqual([id(2), group, id(1)]);
+  // A newly pinned chat goes to the top, while unpinned chats follow activity.
+  s.chats.setPinned(id(3), true);
+  expect(pins()).toEqual([id(3), id(2), group, id(1)]);
+  s.chats.setPinned(group, false);
+  expect(pins()).toEqual([id(3), id(2), id(1)]);
+  expect(s.chats.list().at(-1)!.id).toBe(group);
+  s.close();
+});
+
+test("pin moves reject unpinned chats and keep archived pins separate", () => {
+  const s = setup();
+  for (let n = 1; n <= 4; n++) seen(s, n, n * 1000);
+  for (let n = 1; n <= 3; n++) s.chats.setPinned(id(n), true);
+  s.chats.apply({ id: id(3), type: "direct", archived: true });
+  const order = () => s.chats.list().map((c) => c.id);
+  const before = order();
+  expect(() => s.chats.movePinned(id(1), id(4), "before")).toThrow("Both chats must be pinned");
+  expect(() => s.chats.movePinned(id(1), id(3), "after")).toThrow("same archive section");
+  expect(() => s.chats.movePinned(id(1), id(1), "after")).toThrow("another pinned chat");
+  expect(order()).toEqual(before);
+  s.chats.movePinned(id(1), id(2), "before");
+  expect(order()).toEqual([id(1), id(2), id(4), id(3)]);
+  s.chats.forget(id(1));
+  seen(s, 1, 9999);
+  expect(s.chats.get(id(1))!.pinned).toBe(false);
+  expect(order()).toEqual([id(2), id(1), id(4), id(3)]);
+  s.close();
+});
+
+test("upgrading preserves existing pins and manual order survives closing the database", () => {
+  const dir = mkdtempSync(join(tmpdir(), "wagate-pin-order-"));
+  const path = join(dir, "wagate.sqlite");
+  let db = new Database(path, { create: true });
+  try {
+    for (const migration of migrations.slice(0, 15)) db.exec(migration);
+    const insert = db.query(`INSERT INTO chats(id,provider_chat_id,name,type,last_message_at,created_at,updated_at,pinned_at)
+      VALUES(?1,?1,?1,'direct',1000,1000,1000,?2)`);
+    insert.run(id(1), 3000);
+    insert.run(id(2), 2000);
+    insert.run(id(3), 1000);
+    db.close();
+    db = openDatabase(path);
+    let chats = new ChatRepository(db);
+    expect(chats.list().map((c) => c.id)).toEqual([id(1), id(2), id(3)]);
+    expect(chats.list().every((c) => c.pinned)).toBe(true);
+    chats.movePinned(id(3), id(1), "before");
+    db.close();
+    db = openDatabase(path);
+    chats = new ChatRepository(db);
+    expect(chats.list().map((c) => c.id)).toEqual([id(3), id(1), id(2)]);
+    // Unpinning a synced pin does not let its former rank affect unpinned order.
+    chats.apply({ id: id(3), type: "direct", pinnedAt: null });
+    chats.apply({ id: id(3), type: "direct", lastMessageAt: 9999 });
+    expect(chats.list().map((c) => c.id)).toEqual([id(1), id(2), id(3)]);
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -785,6 +785,17 @@ export function createApi(s: Services) {
       if (!profile(c).chats.get(chatId)) return c.json({ error: "Chat not found" }, 404);
       return c.json(profile(c).chats.setPinned(chatId, pinned));
     });
+    app.put("/internal/chats/:chatId/pin-position", async (c) => {
+      const { relativeTo, position } = await body(c);
+      if (position !== "before" && position !== "after")
+        return c.json({ error: "position must be before or after" }, 400);
+      const chatId = resolveChatId(c.req.param("chatId")!);
+      const targetId = resolveChatId(string(relativeTo, "relativeTo"));
+      const chats = profile(c).chats;
+      if (!chats.get(chatId) || !chats.get(targetId))
+        return c.json({ error: "Chat not found" }, 404);
+      return c.json(chats.movePinned(chatId, targetId, position));
+    });
     app.put("/internal/chats/:chatId/mode", async (c) => {
       const { mode } = await body(c);
       if (mode !== "off" && mode !== "copilot")

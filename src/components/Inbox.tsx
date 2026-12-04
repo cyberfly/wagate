@@ -425,8 +425,29 @@ export function Inbox(p: Props) {
   const pin = (c: Chat) => void p.act(() => request(
     "/internal/chats/" + encodeURIComponent(c.id) + "/pin", "PUT", { pinned: !c.pinned },
   ));
+  const pinNeighbors = new Map<string, { up?: Chat; down?: Chat }>();
+  for (const archived of [false, true]) {
+    const pins = found.filter((c) => c.pinned && c.archived === archived);
+    pins.forEach((c, index) => pinNeighbors.set(c.id, { up: pins[index - 1], down: pins[index + 1] }));
+  }
+  const pinNeighbor = (c: Chat, direction: "up" | "down") => {
+    const visible = pinNeighbors.get(c.id);
+    if (visible) return visible[direction];
+    // The header's chat menu can belong to a chat outside the current filter.
+    const pins = p.chats.filter((item) => item.pinned && item.archived === c.archived);
+    const index = pins.findIndex((item) => item.id === c.id);
+    return index < 0 ? undefined : pins[index + (direction === "up" ? -1 : 1)];
+  };
+  const movePin = (c: Chat, direction: "up" | "down") => {
+    const neighbor = pinNeighbor(c, direction);
+    if (!neighbor) return;
+    void p.act(() => request(
+      "/internal/chats/" + encodeURIComponent(c.id) + "/pin-position", "PUT",
+      { relativeTo: neighbor.id, position: direction === "up" ? "before" : "after" },
+    ));
+  };
   const item = (c: Chat) => (
-    <div key={c.id} className={"chat-row " + (c.id === p.selected ? "selected" : "") + (c.unreadCount ? " unread" : "")}
+    <div key={c.id} className={"chat-row " + (c.pinned ? "has-pin-moves " : "") + (c.id === p.selected ? "selected" : "") + (c.unreadCount ? " unread" : "")}
       onContextMenu={(e) => {
         e.preventDefault();
         setMenu({ id: c.id, x: e.clientX, y: e.clientY });
@@ -461,6 +482,19 @@ export function Inbox(p: Props) {
         ) : null}
       </span>
     </button>
+    {c.pinned ? (
+      <div className="pin-move-buttons" role="group" aria-label={"Reorder " + chatTitle(c)}>
+        {(["up", "down"] as const).map((direction) => (
+          <button key={direction} type="button"
+            title={"Move " + direction}
+            aria-label={"Move " + chatTitle(c) + " " + direction}
+            disabled={p.busy || !pinNeighbor(c, direction)}
+            onClick={() => movePin(c, direction)}>
+            <span aria-hidden="true">{direction === "up" ? "↑" : "↓"}</span>
+          </button>
+        ))}
+      </div>
+    ) : null}
     <button className={"pin-button " + (c.pinned ? "pinned" : "")}
       title={c.pinned ? "Unpin chat" : "Pin chat"}
       aria-label={(c.pinned ? "Unpin " : "Pin ") + chatTitle(c)}
@@ -601,7 +635,7 @@ export function Inbox(p: Props) {
             </button>
           ))}
         </div>
-        {filter === "Pinned" ? <div className="pin-hint">Pin as many chats as you like. Saved on this device.</div> : null}
+        {filter === "Pinned" ? <div className="pin-hint">Use ↑ ↓ to reorder pinned chats and groups. Saved on this device.</div> : null}
         <div className="chat-items">
           {found.map(item)}
           {p.chats.length > 0 && found.length === 0 && !hits?.results.length ? (
@@ -1244,6 +1278,9 @@ export function Inbox(p: Props) {
           at={menu}
           connected={p.connected}
           busy={p.busy}
+          canMoveUp={menuChat.pinned && !!pinNeighbor(menuChat, "up")}
+          canMoveDown={menuChat.pinned && !!pinNeighbor(menuChat, "down")}
+          movePin={(direction) => movePin(menuChat, direction)}
           close={() => setMenu(null)}
           act={p.act}
           notify={p.notify}

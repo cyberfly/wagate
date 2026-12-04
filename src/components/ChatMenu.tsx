@@ -6,6 +6,9 @@ interface Props {
   at: { x: number; y: number };
   connected: boolean;
   busy: boolean;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
+  movePin: (direction: "up" | "down") => void;
   close: () => void;
   act: (fn: () => Promise<unknown>) => Promise<void>;
   notify: (text: string, kind?: "info" | "error") => void;
@@ -15,7 +18,7 @@ interface Props {
   confirm: (kind: "block" | "delete", chat: Chat) => void;
 }
 /** What can be done to a whole chat: read state, mute, archive, pin, block, delete. */
-export function ChatMenu({ chat, at, connected, busy, close, act, notify, beforeUnread, confirm }: Props) {
+export function ChatMenu({ chat, at, connected, busy, canMoveUp, canMoveDown, movePin, close, act, notify, beforeUnread, confirm }: Props) {
   const menu = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState(at);
   // Kept inside the window, whichever corner it opened from.
@@ -87,6 +90,16 @@ export function ChatMenu({ chat, at, connected, busy, close, act, notify, before
       <button role="menuitem" disabled={busy} onClick={() => run(() => request(path + "/pin", "PUT", { pinned: !chat.pinned }))}>
         {chat.pinned ? "Unpin" : "Pin"}
       </button>
+      {chat.pinned ? (
+        <>
+          <button role="menuitem" disabled={busy || !canMoveUp} onClick={() => { close(); movePin("up"); }}>
+            Move up
+          </button>
+          <button role="menuitem" disabled={busy || !canMoveDown} onClick={() => { close(); movePin("down"); }}>
+            Move down
+          </button>
+        </>
+      ) : null}
       {chat.muted ? (
         <button role="menuitem" disabled={off} onClick={() => run(() => request(path + "/mute", "PUT", { mute: "off" }), "Unmuted " + title)}>
           Unmute
